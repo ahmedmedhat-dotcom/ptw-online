@@ -154,6 +154,18 @@ fieldset.fld legend{padding:0;margin-bottom:4px}
 .page .sph{display:block;max-width:100%;max-height:28mm;margin-top:2px}.page .sph.big{max-height:90mm}
 @media print{@page{size:A4;margin:0}body>*:not(#sheet){display:none!important}#sheet{position:static;overflow:visible;background:#fff}.sheet-bar{display:none}.pf{padding:0}.page{zoom:1!important;margin:0;box-shadow:none;min-height:0;break-after:page}.page:last-child{break-after:auto}.page table{break-inside:avoid}}
 
+/* hand signature */
+#sigm{position:fixed;inset:0;background:rgba(10,14,20,.55);z-index:60;display:flex;align-items:center;justify-content:center;padding:12px}
+#sigm .box{background:#fff;border-radius:14px;width:min(560px,100%);padding:18px;display:flex;flex-direction:column;gap:12px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+#sigm h3{margin:0;font-size:18px}#sigm .hint{font-size:13px;color:#5b6570;margin:0}
+#sigm canvas{width:100%;height:190px;border:2px dashed #aab3bd;border-radius:10px;touch-action:none;background:#fff;cursor:crosshair}
+#sigm .saved{border:1px solid #d9dee4;border-radius:10px;padding:8px;text-align:center;background:#fafbfc}#sigm .saved img{max-width:100%;height:110px;object-fit:contain}
+#sigm input{font-size:20px;letter-spacing:6px;padding:8px 10px;width:150px;border:1px solid #aab3bd;border-radius:8px}
+#sigm .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#sigm .err{color:#c0281e;font-size:13px;min-height:16px;margin:0}
+#sigm .must{background:#fff3e0;color:#8a4b00;border-radius:8px;padding:6px 10px;font-size:13px;font-weight:600}
+.sgi{height:9mm;max-width:100%;vertical-align:middle;display:inline-block}.sgv{font-size:6.5pt;color:#1d3fbf;font-family:monospace;white-space:nowrap}
+.sgsm{height:26px;vertical-align:middle;margin-inline-start:6px}
+
 </style>
 </head>
 <body>
@@ -247,7 +259,58 @@ function renewal(p){if(!routine(p)||!p.openedAt)return null;const rs=p.renewals|
 function eff(p){if(p.status==="open"){const v=validUntil(p);if(v&&Date.now()>v)return "expired";const r=renewal(p);if(r&&r.overdue)return "overdue"}return p.status}
 const activeBI=p=>(p.bookins||[]).find(b=>b.state!=="done");
 const label=p=>p.number||("Request "+p.ref);
-const sig=()=>({n:me(),r:S.role,t:Date.now()});
+const sig=()=>({n:me(),r:S.role,t:S.actT||Date.now(),sg:1});
+/* ---------- hand signature: saved drawing + PIN; fresh drawing for issue & close ---------- */
+const SIGN_ACTS=new Set(["submit","approve","reject","resubmit","enr-create","enr-approve","issue","go","pmout","renew","closereq","close","suspend","cancel-open"]);
+const FRESH_ACTS=new Set(["issue","close","cancel-open"]);
+const signs=store.get("ptw.signs",{});
+const h53=(str,seed=0)=>{let a=0xdeadbeef^seed,b=0x41c6ce57^seed;for(let i=0;i<str.length;i++){const c=str.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677)}a=Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909);b=Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909);return(4294967296*(2097151&b)+(a>>>0)).toString(16).toUpperCase().padStart(14,"0")};
+const pinH=(n,pin)=>h53("pin|"+n.trim().toLowerCase()+"|"+pin,7);
+const vcode=(f,o)=>h53(JSON.stringify(f||{})+"|"+o.n+"|"+o.r+"|"+o.t).slice(-6);
+function sigPad(cv){const x=cv.getContext("2d");let d=false,ink=false,last=null;
+  const fit=()=>{const r=cv.getBoundingClientRect(),k=window.devicePixelRatio||1;cv.width=r.width*k;cv.height=r.height*k;x.setTransform(k,0,0,k,0,0);x.lineCap=x.lineJoin="round";x.strokeStyle="#0b2a8a";x.lineWidth=2.6};fit();
+  const pt=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+  cv.onpointerdown=e=>{d=true;cv.setPointerCapture(e.pointerId);last=pt(e);x.beginPath();x.arc(last[0],last[1],1.2,0,7);x.fillStyle="#0b2a8a";x.fill();ink=true};
+  cv.onpointermove=e=>{if(!d)return;const p=pt(e);x.beginPath();x.moveTo(last[0],last[1]);x.lineTo(p[0],p[1]);x.stroke();last=p;ink=true};
+  cv.onpointerup=cv.onpointercancel=()=>{d=false};
+  return{clear(){x.clearRect(0,0,cv.width,cv.height);ink=false},empty:()=>!ink,
+    png(){const k=window.devicePixelRatio||1,W=cv.width,H=cv.height,dt=x.getImageData(0,0,W,H).data;let x0=W,y0=H,x1=0,y1=0;
+      for(let y=0;y<H;y+=2)for(let i=0;i<W;i+=2)if(dt[(y*W+i)*4+3]>0){if(i<x0)x0=i;if(i>x1)x1=i;if(y<y0)y0=y;if(y>y1)y1=y}
+      const pd=6*k;x0=Math.max(0,x0-pd);y0=Math.max(0,y0-pd);x1=Math.min(W,x1+pd);y1=Math.min(H,y1+pd);
+      const w=x1-x0,h=y1-y0,sc=Math.min(1,320/w,120/h),o=document.createElement("canvas");o.width=Math.max(1,Math.round(w*sc));o.height=Math.max(1,Math.round(h*sc));
+      o.getContext("2d").drawImage(cv,x0,y0,w,h,0,0,o.width,o.height);return o.toDataURL("image/png")}}}
+function askSig(fresh){return new Promise(res=>{const n=me(),prof=signs[n];let mode=fresh||!prof?"draw":"saved";
+  const m=document.createElement("div");m.id="sigm";document.body.appendChild(m);let pad=null;
+  const done=v=>{m.remove();res(v)};
+  const draw=()=>{m.innerHTML=`<div class="box"><h3>${fresh?"Sign by hand – required for this step":prof?"Draw a new signature":"Register your signature"}</h3>
+    ${fresh?`<div class="must">Issue and close need a fresh hand signature.</div>`:""}
+    <p class="hint">${esc(n)} · ${esc(S.role)} — sign inside the box with your finger or a stylus.</p><canvas></canvas>
+    <div class="row"><label>${prof?"Your PIN":"Choose a 4-digit PIN"} <input id="sg_pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+    ${prof?"":`<label>Repeat PIN <input id="sg_pin2" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label>`}</div>
+    <p class="err" id="sg_err"></p><div class="btns" style="margin:0"><button class="btn" id="sg_ok">Sign</button><button class="btn ghost" id="sg_clr">Clear</button><button class="btn ghost" id="sg_x">Cancel</button></div></div>`;
+    pad=sigPad(m.querySelector("canvas"));wire()};
+  const saved=()=>{m.innerHTML=`<div class="box"><h3>Confirm your signature</h3><p class="hint">${esc(n)} · ${esc(S.role)}</p>
+    <div class="saved"><img src="${prof.img}" alt="signature"></div>
+    <div class="row"><label>Your PIN <input id="sg_pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off"></label><a href="#" id="sg_new">Draw a new signature</a></div>
+    <p class="err" id="sg_err"></p><div class="btns" style="margin:0"><button class="btn" id="sg_ok">Sign</button><button class="btn ghost" id="sg_x">Cancel</button></div></div>`;pad=null;wire()};
+  const wire=()=>{const q=s=>m.querySelector(s),err=t=>q("#sg_err").textContent=t;
+    q("#sg_x").onclick=()=>done(null);q("#sg_clr")&&(q("#sg_clr").onclick=()=>pad.clear());
+    q("#sg_new")&&(q("#sg_new").onclick=e=>{e.preventDefault();mode="draw";draw()});
+    q("#sg_pin").focus({preventScroll:true});
+    q("#sg_ok").onclick=()=>{const pin=q("#sg_pin").value.trim();
+      if(pad&&pad.empty())return err("Draw your signature in the box");
+      if(!/^\d{4}$/.test(pin))return err("Enter a 4-digit PIN");
+      if(prof){if(pinH(n,pin)!==prof.pin)return err("Wrong PIN")}
+      else{if(pin!==q("#sg_pin2").value.trim())return err("The two PINs are different");}
+      const img=pad?pad.png():prof.img;
+      if(!prof||(pad&&!fresh)){signs[n]={img,pin:prof?prof.pin:pinH(n,pin),at:Date.now()};store.set("ptw.signs",signs)}
+      else if(!signs[n].img)signs[n].img=img;
+      done({img,fresh:!!pad})}};
+  mode==="draw"?draw():saved()})}
+function stamped(o,out=[]){if(o&&typeof o==="object"){if(o.sg===1&&o.t===S.actT&&!o.img)out.push(o);for(const k in o)if(k!=="img")stamped(o[k],out)}return out}
+async function signNow(a,objs){if(!SIGN_ACTS.has(a))return true;const list=objs.flatMap(o=>stamped(o).map(s=>[o,s]));if(!list.length)return true;
+  const r=await askSig(FRESH_ACTS.has(a));if(!r){toast("Not signed – nothing was saved");return false}
+  for(const[o,s]of list){s.img=r.img;s.hand=r.fresh;s.v=vcode(o.f,s)}return true}
 const log=(p,w)=>{(p.log=p.log||[]).push({t:Date.now(),r:S.role,n:me(),w})};
 function nextNo(type){const pre=S.project+"-"+type+"-";const mx=inProj().filter(p=>p.number&&p.number.startsWith(pre)).reduce((m,p)=>Math.max(m,+p.number.slice(pre.length)||0),0);return pre+String(mx+1).padStart(4,"0")}
 const slackActive=sp=>inProj().filter(p=>p.type==="TAP"&&p.f.enrReq===sp&&["open","overdue","suspended"].includes(eff(p))&&p.f.dateFrom<=today()&&p.f.dateTo>=today());
@@ -318,7 +381,7 @@ function steps(p){
   if(needsEnr(p)){const e=enrOf(p);a.push(["ENR Notice",e&&e.approval&&e.status==="approved"?{n:e.number,t:e.approval.t}:null])}
   a.push(["Issued · PM",p.sig.pm],["Closed",p.sig.closed]);return a}
 function route(p){const a=steps(p);let cur=a.findIndex(x=>!x[1]);if(["closed","cancelled"].includes(p.status))cur=-1;
-  return `<div class="route" role="list">${a.map((x,i)=>`<div role="listitem" class="st ${x[1]?"done":i===cur?"now":""}"><span class="dot"></span><span><b>${esc(x[0])}</b><small>${x[1]?esc(x[1].n||"")+" · "+fmtT(x[1].t):i===cur?"Next":""}</small></span></div>`).join("")}</div>`}
+  return `<div class="route" role="list">${a.map((x,i)=>`<div role="listitem" class="st ${x[1]?"done":i===cur?"now":""}"><span class="dot"></span><span><b>${esc(x[0])}</b><small>${x[1]?esc(x[1].n||"")+(x[1].img?" ✍":"")+" · "+fmtT(x[1].t):i===cur?"Next":""}</small></span></div>`).join("")}</div>`}
 
 function fld(k,l,type,opts,req,val,wide){const id="f_"+k;const o=typeof opts==="function"?opts():opts;let c;
   if(type==="sel")c=`<select id="${id}">${o.map(v=>`<option${v===val?" selected":""}>${esc(v)}</option>`).join("")}</select>`;
@@ -442,8 +505,9 @@ const tr=(...c)=>`<tr>${c.join("")}</tr>`;
 const bar=(t,c=12)=>tr(td(t,c,"navy"));
 const sb=(t,c=12)=>tr(td(t,c,"lb"));
 const g12=`<colgroup>${"<col>".repeat(12)}</colgroup>`;
-const SGN=s=>s?`${V(s.n)} <span class="v es">✓ e-signed ${hm(s.t)}</span>`:"";
-const NSD=s=>s?`${V(s.n)} · <span class="v es">✓ e-signed</span> · ${V(fdate(s.t))}`:"";
+const SIGIMG=s=>s&&s.img?`<img class="sgi" src="${s.img}" alt="signature"><br><span class="sgv">#${esc(s.v||"")} · ${hm(s.t)}</span>`:"";
+const SGN=s=>s?`${V(s.n)} `+(s.img?SIGIMG(s):`<span class="v es">✓ e-signed ${hm(s.t)}</span>`):"";
+const NSD=s=>s?`${V(s.n)} · `+(s.img?`<img class="sgi" src="${s.img}" alt="signature"> <span class="sgv">#${esc(s.v||"")}</span>`:`<span class="v es">✓ e-signed</span>`)+` · ${V(fdate(s.t))}`:"";
 const ox=(f,k,o)=>isSel(f[k],o);
 const otx=(f,k)=>BL(ox(f,k,"Other")?f[k+"_o"]:"");
 const NOTE_REN="Each weekly renewal confirms that the works, location, team and site conditions are unchanged and that no change results in new requirements. Any change identified by the PIC and EHS requires a new permit. High-risk works need a new EHS permit each shift. If the weekly renewal is not done on time, the permit is suspended and no work is done until it is renewed.";
@@ -455,7 +519,7 @@ function dateRow(f){return tr(td("Date from:",2),td(V(fmtD(f.dateFrom)),2),td("D
 function companyCell(f,l){return `${l}:&nbsp; ${CB(ox(f,"company","ALSTOM"),"ALSTOM")} &nbsp;${CB(ox(f,"company",PT2(f)),esc(PT2(f)))} &nbsp;${CB(ox(f,"company","Subcontractor"),"Subcontractor: "+BL(f.company==="Subcontractor"?f.subName:""))}`}
 let PT2=()=>"";
 function permitsCell(f,list){const o=f.ehsP&&typeof f.ehsP==="object"?f.ehsP:{};return list.map(x=>CB(x in o,x==="Other"?"Other: "+BL(o.Other,5):x+" No. "+BL(o[x],5))).join(" &nbsp; ")}
-function apprT(p){return `<table class="ap"><colgroup><col style="width:22%"><col style="width:28%"><col style="width:32%"><col style="width:18%"></colgroup>${bar("PART 3 · APPROVAL",4)}${tr(td("Role",1,"gh"),td("Name",1,"gh"),td("Signature",1,"gh"),td("Date",1,"gh"))}${[["Requester",p.sig.req],["PIC",p.sig.pic],["EHS",p.sig.ehs],["Permit Manager",p.sig.pm]].map(([l,s])=>tr(td(l),td(s?V(s.n):""),td(s?`<span class="v es">✓ e-signed ${hm(s.t)}</span>`:""),td(s?V(fdate(s.t)):""))).join("")}</table>`}
+function apprT(p){return `<table class="ap"><colgroup><col style="width:22%"><col style="width:28%"><col style="width:32%"><col style="width:18%"></colgroup>${bar("PART 3 · APPROVAL",4)}${tr(td("Role",1,"gh"),td("Name",1,"gh"),td("Signature",1,"gh"),td("Date",1,"gh"))}${[["Requester",p.sig.req],["PIC",p.sig.pic],["EHS",p.sig.ehs],["Permit Manager",p.sig.pm]].map(([l,s])=>tr(td(l),td(s?V(s.n):""),td(s?(s.img?SIGIMG(s):`<span class="v es">✓ e-signed ${hm(s.t)}</span>`):""),td(s?V(fdate(s.t)):""))).join("")}</table>`}
 const fill=(a,n)=>{const r=a.slice(0,n);while(r.length<n)r.push(null);return r};
 function biT(rows,title){return `<table class="bi"><colgroup><col style="width:10%"><col style="width:12%"><col style="width:13%"><col style="width:13%"><col style="width:8%"><col style="width:9%"><col style="width:9%"><col style="width:9%"><col style="width:17%"></colgroup>${bar(title,9)}${tr(...["Date","Block post","Block permit No.","Block start – end","Book-in","Workers","Book-out","Track clear","PIC"].map(x=>td(x,1,"gh")))}${rows.map(b=>b?tr(td(V(fmtD(b.date))),td(V(b.blockPost)),td(V(b.blockNo)),td(`${V(b.blockStart)} – ${V(b.blockEnd)}`),td(V(b.inAt?hm(b.inAt):"")),td(V(b.workers)),td(V(b.outAt?hm(b.outAt):"")),td(CB(!!b.clear)),td(V(b.pic))):tr(td(""),td(""),td(""),td("–"),td(""),td(""),td(""),td(CB(false)),td(""))).join("")}</table>`}
 function renT(p,n,txt){const rs=p.renewals||[],sg=s=>s?`${V(s.n)} <span class="v es">✓</span>`:"";return `<table><colgroup><col style="width:5%"><col style="width:14%"><col style="width:22%"><col style="width:14%"><col style="width:22%"><col style="width:23%"></colgroup>${bar(`PART ${n} · WEEKLY RENEWAL (${txt})`,6)}${tr(...["#","Renewal date","PIC (name / sign)","No. of workers","EHS (name / sign)","Permit Manager (name / sign)"].map(x=>td(x,1,"gh")))}${[0,1,2,3].map(i=>{const r=rs[i]||{};return tr(td(i+1),td(r.pic?V(fdate(r.pic.t)):""),td(sg(r.pic)),td(V(r.workers)),td(sg(r.ehs)),td(sg(r.pm)))}).join("")}${tr(td(NOTE_REN,6,"sm"))}</table>`}
@@ -523,7 +587,7 @@ function closeSheet(){$("#sheet").hidden=true;$("#sheet").innerHTML="";document.
 function photo(input){return new Promise(res=>{const f=input&&input.files&&input.files[0];if(!f)return res("");const rd=new FileReader();rd.onload=()=>{const im=new Image();im.onload=()=>{const sc=Math.min(1,900/Math.max(im.width,im.height));const c=document.createElement("canvas");c.width=Math.round(im.width*sc);c.height=Math.round(im.height*sc);c.getContext("2d").drawImage(im,0,0,c.width,c.height);res(c.toDataURL("image/jpeg",.6))};im.onerror=()=>res("");im.src=rd.result};rd.readAsDataURL(f)})}
 const val=id=>($("#"+id)?.value||"").trim();
 const on=id=>!!$("#"+id)?.checked;
-async function act(a){
+async function act(a){S.actT=Date.now();
   if(a==="form"){const p=byId(S.sel);if(p)openSheet(p);return}
   if(a==="sheet-close")return closeSheet();
   if(a==="print"){const t=document.title;document.title=S.sheetTitle||t;window.print();setTimeout(()=>document.title=t,500);return}
@@ -531,7 +595,7 @@ async function act(a){
   if(a==="csv"){try{await navigator.clipboard.writeText(S.csv);toast("Register copied – paste it into Excel")}catch(e){toast("Copy was blocked by the browser")}return}
   if(a==="submit"){const f=readForm(FIELDS[S.newType],true);if(!f){const e=document.querySelector("#newf .err");e&&e.scrollIntoView({block:"center"});return toast("Fill the fields marked *")}if(f.dateTo<f.dateFrom)return toast("Date to is before date from");
     if(f.cond){for(let i=0;i<3;i++){f.cond[i].bph=await photo($("#f_cond_p"+i))}f.cond=f.cond.filter(r=>r.item||r.before||r.bph)}
-    const p={id:uid(),project:S.project,type:S.newType,ref:"R"+Date.now().toString(36).slice(-5).toUpperCase(),status:"pic",f,sig:{req:sig()},log:[],bookins:[],renewals:[]};log(p,"Request submitted");S.sel=p.id;S.view="permits";await save(p);return toast("Request sent to the PIC")}
+    const p={id:uid(),project:S.project,type:S.newType,ref:"R"+Date.now().toString(36).slice(-5).toUpperCase(),status:"pic",f,sig:{req:sig()},log:[],bookins:[],renewals:[]};if(!await signNow("submit",[p]))return;log(p,"Request submitted");S.sel=p.id;S.view="permits";await save(p);return toast("Request sent to the PIC")}
   const p=JSON.parse(JSON.stringify(byId(S.sel)));if(!p)return;
   if(a==="approve"){const key=S.role==="PIC"?"pic":S.role==="EHS"?"ehs":"host";if(key==="host"){if(!on("keys"))return toast("Tick “Keys handed over”");p.host={keys:true,other:val("instr_o"),ehs:val("hehs")}}p.sig[key]=sig();p.status=key==="pic"?"ehs":key==="ehs"?(p.type==="SWAP"?"host":"pm"):"pm";log(p,key==="pic"?"Checked by PIC":key==="ehs"?"Validated by EHS":"Approved by Host")}
   else if(a==="reject"){const w=val("why");if(!w)return toast("Write the reason");p.rej={...sig(),why:w};p.status="rejected";log(p,"Returned: "+w)}
@@ -539,6 +603,7 @@ async function act(a){
   else if(a==="enr-create"){const old=enrOf(p);
     const g=readForm(ENRP,true);if(!g)return toast("Fill the fields marked *");if(g.dateTo<g.dateFrom)return toast("Date to is before date from");
     const e={id:uid(),project:S.project,type:"ENR",tapId:p.id,number:nextNo("ENR"),status:"enr-sent",f:{...g,company:coName(p.f),pic:p.f.pic,dates:fmtD(g.dateFrom)+" – "+fmtD(g.dateTo),times:(g.timeFrom||"–")+" – "+(g.timeTo||"–"),desc:p.f.desc},sig:{pm:sig()},log:[]};
+    if(!await signNow(a,[e,p]))return;
     if(old&&old.status==="returned"){old.status="enr-rejected";await save(old)}
     log(e,"ENR Notice sent to the resident engineer");log(p,"ENR Notice "+e.number+" prepared");await save(e);await save(p);return toast(e.number+" sent")}
   else if(a==="enr-endorse"||a==="enr-return"){if(!val("f_en"))return toast("Enter the resident engineer's name");p.endorse={n:val("f_en"),d:fmtD(val("f_ed")),t:Date.now(),why:val("ewhy"),comments:val("ecom"),res:a==="enr-return"?"Returned":"Recommended"};if(a==="enr-return"){if(!val("ewhy"))return toast("Write the reason");p.status="returned";log(p,"ENR Notice returned by resident engineer")}else{p.status="enr-endorsed";log(p,"ENR Notice endorsed by resident engineer")}}
@@ -557,6 +622,7 @@ async function act(a){
   else if(a==="suspend"){if(!val("swhy"))return toast("Write the reason");p.susp={...sig(),why:val("swhy")};p.status="suspended";log(p,"Suspended: "+val("swhy"))}
   else if(a==="resume"){if(!on("resok"))return toast("Confirm the restart approval");p.status="open";log(p,"Restarted after suspension")}
   else if(a==="cancel-open"){const w=val("f_sres")||(p.susp?"After suspension: "+p.susp.why:"Emergency");p.status="cancelled";p.closedAt=Date.now();p.closure={...sig(),result:"NOT COMPLETED / CANCELLED",why:w+(val("swhy")?" – "+val("swhy"):"")};p.sig.closed=sig();log(p,"Cancelled: "+w);if(activeBI(p))toast("PIC must book out immediately and inform the block post")}
+  if(!await signNow(a,[p]))return;
   await save(p)}
 
 /* ---------- events ---------- */
